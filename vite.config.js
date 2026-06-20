@@ -4,6 +4,6 @@ import tailwindcss from '@tailwindcss/vite'
 
 // https://vite.dev/config/
 export default defineConfig({
-  base: '/solution-game-v2/',
+  base: '/solution/',
   plugins: [react(),tailwindcss()],
 })
