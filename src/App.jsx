@@ -49,6 +49,7 @@ export default function SolutionFactory() {
   const [beltItems, setBeltItems] = useState([]);
 
   const floaterId = useRef(0);
+  const beltItemId = useRef(0);
   const totalOwned = owned.miner + owned.smelter + owned.assembler;
 
   // master timer
@@ -125,6 +126,31 @@ export default function SolutionFactory() {
     spawnFloat(`+${fmt(gain)}`, "text-orange-500");
   };
 
+  const handleSmelterClick = () => {
+    if (locked) return;
+    if (raw < 10) {
+      spawnFloat("need 10 raw!", "text-slate-400");
+      return;
+    }
+    setRaw((r) => r - 10);
+    setSteel((s) => s + 1);
+    setSmelterFlare(true);
+    setTimeout(() => setSmelterFlare(false), 250);
+    spawnFloat("-10", "text-sky-500");
+    setTimeout(() => spawnFloat("+1 steel", "text-emerald-500"), 120);
+  };
+
+  const collectBeltItem = (id) => {
+    if (locked) return;
+    setBeltItems((arr) => arr.map((it) => (it.id === id ? { ...it, collected: true } : it)));
+    const bonus = 5 * (overdriveActive ? 10 : 1);
+    setUnits((u) => u + bonus);
+    spawnFloat(`+${bonus} units!`, "text-fuchsia-500");
+    setTimeout(() => {
+      setBeltItems((arr) => arr.filter((it) => it.id !== id));
+    }, 220);
+  };
+
   const upgradeCost = (def) => Math.ceil(def.baseCost * Math.pow(def.growth, owned[def.key]));
 
   const buyUpgrade = (def) => {
@@ -177,7 +203,7 @@ export default function SolutionFactory() {
 
       {!revealed ? (
         <div className="max-w-5xl mx-auto p-4 flex flex-col gap-4">
-          <TopBar raw={raw} units={units} multiplier={multiplier} overdriveActive={overdriveActive} poppedKey={poppedKey} />
+          <TopBar raw={raw} steel={steel} units={units} multiplier={multiplier} overdriveActive={overdriveActive} poppedKey={poppedKey} />
 
           <div className="grid grid-cols-1 md:grid-cols-[1fr_260px] gap-4">
             <FactoryFloor
@@ -191,6 +217,11 @@ export default function SolutionFactory() {
               overdriveActive={overdriveActive}
               manifestVisible={manifestVisible}
               onManifestClick={() => setShowWarning(true)}
+              onSmelterClick={handleSmelterClick}
+              smelterFlare={smelterFlare}
+              beltItems={beltItems}
+              onCollectItem={collectBeltItem}
+              locked={locked}
             />
 
             <Dock
@@ -236,16 +267,20 @@ function GlobalStyles() {
       .badge-pop { animation: badgePop 0.45s ease-out; }
       .belt-line { stroke-dasharray: 16 10; animation: beltMove 1.2s linear infinite; }
       .belt-line-fast { stroke-dasharray: 16 10; animation: beltMoveFast 0.25s linear infinite; }
+      @keyframes travelBelt { from { left: -40px; } to { left: 100%; } }
+      @keyframes furnaceFlare { 0% { filter: drop-shadow(0 0 4px rgba(251,146,60,0.5)); } 40% { filter: drop-shadow(0 0 30px rgba(253,224,71,1)) brightness(1.4); } 100% { filter: drop-shadow(0 0 4px rgba(251,146,60,0.5)); } }
+      @keyframes popOut { 0% { opacity:1; transform: translateY(-50%) scale(1); } 100% { opacity:0; transform: translateY(-50%) scale(1.8); } }
     `}</style>
   );
 }
 
 /* ---------------- TOP BAR ---------------- */
 
-function TopBar({ raw, units, multiplier, overdriveActive, poppedKey }) {
+function TopBar({ raw, steel, units, multiplier, overdriveActive, poppedKey }) {
   return (
     <div className="flex flex-wrap gap-3 justify-center sm:justify-between">
       <Pill label="Raw Materials" value={fmt(raw)} from="from-sky-400" to="to-sky-500" text="text-white" />
+      <Pill label="Steel" value={fmt(steel)} from="from-slate-400" to="to-slate-500" text="text-white" />
       <Pill label="Final Units" value={fmt(units)} from="from-emerald-400" to="to-emerald-500" text="text-white" />
       <Pill
         label="Efficiency"
@@ -270,12 +305,19 @@ function Pill({ label, value, from, to, text, popped }) {
 
 /* ---------------- FACTORY FLOOR ---------------- */
 
-function FactoryFloor({ raw, onExtract, extractorPunch, extractorFlash, owned, poppedKey, floaters, overdriveActive, manifestVisible, onManifestClick }) {
+function FactoryFloor({ raw, onExtract, extractorPunch, extractorFlash, owned, poppedKey, floaters, overdriveActive, manifestVisible, onManifestClick, onSmelterClick, smelterFlare, beltItems, onCollectItem, locked }) {
   return (
     <div className="relative bg-white/70 backdrop-blur rounded-3xl shadow-xl p-5 flex flex-col gap-4 overflow-hidden border border-white">
       <div className="flex flex-wrap gap-6 justify-center items-center relative">
         <ExtractorSVG onClick={onExtract} punch={extractorPunch} flash={extractorFlash} overdrive={overdriveActive} />
-        <SmelterSVG active={owned.smelter > 0} overdrive={overdriveActive} popped={poppedKey === "smelter"} />
+        <SmelterSVG
+          active={owned.smelter > 0}
+          overdrive={overdriveActive}
+          popped={poppedKey === "smelter"}
+          onClick={onSmelterClick}
+          flare={smelterFlare}
+          locked={locked}
+        />
 
         {floaters.map((f) => (
           <span
@@ -299,7 +341,7 @@ function FactoryFloor({ raw, onExtract, extractorPunch, extractorFlash, owned, p
         )}
       </div>
 
-      <ConveyorBelt overdrive={overdriveActive} />
+      <ConveyorBelt overdrive={overdriveActive} items={beltItems} onCollect={onCollectItem} />
     </div>
   );
 }
@@ -323,32 +365,69 @@ function ExtractorSVG({ onClick, punch, flash, overdrive }) {
   );
 }
 
-function SmelterSVG({ active, overdrive, popped }) {
+function SmelterSVG({ active, overdrive, popped, onClick, flare, locked }) {
   return (
-    <div
-      className={popped ? "purchase-pop" : ""}
+    <button
+      onClick={onClick}
+      disabled={locked}
+      className={`relative rounded-2xl transition-transform duration-75 active:scale-90 select-none ${flare ? "click-flash" : ""} ${popped ? "purchase-pop" : ""}`}
       style={{ animation: popped ? undefined : active ? "bounceLoop 1.6s ease-in-out infinite 0.3s" : "none" }}
     >
-      <svg viewBox="0 0 120 140" className="w-28 h-32 drop-shadow-lg" style={{ animation: active ? "pulseGlow 1.4s ease-in-out infinite" : "none" }}>
+      <svg viewBox="0 0 120 140" className="w-28 h-32 drop-shadow-lg" style={{ animation: flare ? "furnaceFlare 0.25s ease-out" : active ? "pulseGlow 1.4s ease-in-out infinite" : "none" }}>
         <rect x="15" y="40" width="90" height="80" rx="14" fill="#34d399" />
         <rect x="35" y="60" width="50" height="40" rx="8" fill={overdrive ? "#f0abfc" : "#fef08a"} />
-        <circle cx="60" cy="80" r="16" fill={overdrive ? "#d946ef" : "#fb923c"} opacity={active ? 1 : 0.4} />
-        <circle cx="60" cy="80" r="8" fill="#fde047" opacity={active ? 1 : 0.3} />
+        <circle cx="60" cy="80" r={flare ? 22 : 16} fill={overdrive ? "#d946ef" : flare ? "#fde047" : "#fb923c"} opacity={active || flare ? 1 : 0.4} />
+        <circle cx="60" cy="80" r={flare ? 14 : 8} fill="#fff7ed" opacity={active || flare ? 1 : 0.3} />
         <rect x="50" y="20" width="20" height="22" rx="4" fill="#10b981" />
       </svg>
-      <div className="text-center text-xs font-bold text-emerald-700 mt-1">SMELTER</div>
+      <div className="text-center text-xs font-bold text-emerald-700 mt-1">TAP TO SMELT (-10 raw)</div>
+    </button>
+  );
+}
+
+function ConveyorBelt({ overdrive, items, onCollect }) {
+  return (
+    <div className="relative h-16 rounded-2xl bg-white shadow-inner overflow-hidden border border-slate-200">
+      <svg viewBox="0 0 200 36" className="absolute inset-0 w-full h-full" preserveAspectRatio="none">
+        <rect width="200" height="36" fill={overdrive ? "#1e1b4b" : "#e0f2fe"} />
+        <line x1="0" y1="18" x2="200" y2="18" stroke={overdrive ? "#f0abfc" : "#fb923c"} strokeWidth="6" strokeLinecap="round" className={overdrive ? "belt-line-fast" : "belt-line"} />
+      </svg>
+
+      {items.map((item) => (
+        <BeltItem key={item.id} item={item} overdrive={overdrive} onCollect={() => onCollect(item.id)} />
+      ))}
     </div>
   );
 }
 
-function ConveyorBelt({ overdrive }) {
+const ITEM_ICONS = {
+  box: { emoji: "📦", bg: "#fbbf24" },
+  gear: { emoji: "⚙️", bg: "#94a3b8" },
+  widget: { emoji: "🔩", bg: "#38bdf8" },
+};
+
+function BeltItem({ item, overdrive, onCollect }) {
+  const icon = ITEM_ICONS[item.shape];
   return (
-    <div className="relative h-9 rounded-full bg-white shadow-inner overflow-hidden border border-slate-200">
-      <svg viewBox="0 0 200 36" className="w-full h-full" preserveAspectRatio="none">
-        <rect width="200" height="36" fill={overdrive ? "#1e1b4b" : "#e0f2fe"} />
-        <line x1="0" y1="18" x2="200" y2="18" stroke={overdrive ? "#f0abfc" : "#fb923c"} strokeWidth="6" strokeLinecap="round" className={overdrive ? "belt-line-fast" : "belt-line"} />
-      </svg>
-    </div>
+    <button
+      onClick={item.collected ? undefined : onCollect}
+      disabled={item.collected}
+      className={`absolute top-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center text-lg shadow-md transition-transform duration-75 ${
+        item.collected ? "" : "active:scale-75 hover:scale-110"
+      }`}
+      style={{
+        backgroundColor: icon.bg,
+        left: "-40px",
+        animation: item.collected
+          ? "popOut 0.22s ease-out forwards"
+          : `travelBelt ${item.travelMs}ms linear forwards`,
+        animationPlayState: item.collected ? "paused, running" : "running",
+        filter: overdrive ? "drop-shadow(0 0 8px #f0abfc)" : "none",
+      }}
+      aria-label={`Catch ${item.shape}`}
+    >
+      {icon.emoji}
+    </button>
   );
 }
 
